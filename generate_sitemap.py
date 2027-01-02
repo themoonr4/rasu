@@ -23,8 +23,8 @@ import xml.etree.ElementTree as ET
 from xml.dom import minidom
 
 # ===================== CONFIG =====================
-SUPABASE_URL = os.getenv('SUPABASE_URL', 'https://zpubhlbdqwzyseditrls.supabase.co')
-SUPABASE_KEY = os.getenv('SUPABASE_KEY', 'sb_publishable_4YiRI2c1Tij-2KvyNtJ9Sg_8-l0OFuP')
+SUPABASE_URL = os.getenv('SUPABASE_URL', '')
+SUPABASE_KEY = os.getenv('SUPABASE_KEY', '')
 BASE_URL = "https://themoonr4.github.io/rasu"
 SITEMAP_LIMIT = 50000
 

@@ -1,103 +1,56 @@
-# ============================================
-# THE MOON - Optimized Robots.txt
-# SEO-Friendly | Google Search Console Ready
-# ============================================
-
-# ============================================
-# SITEMAP - HIGHEST PRIORITY
-# ============================================
-Sitemap: https://themoonr4.github.io/rasu/sitemap_index.xml
-
-# ============================================
-# DEFAULT POLICY - ALLOW ALL QUALITY PAGES
-# ============================================
 User-agent: *
 Allow: /
 Allow: /rasu/
+Allow: /rasu/news/
+Allow: /rasu/sitemap.xml
 
-# Block admin and sensitive areas
 Disallow: /rasu/admin.html
+Disallow: /rasu/ad-manager.html
+Disallow: /rasu/api-keys.html
+Disallow: /rasu/api-test-console.html
+Disallow: /rasu/database-backup.html
+Disallow: /rasu/database-maintenance.html
+Disallow: /rasu/database-query.html
+Disallow: /rasu/database-visualizer.html
+Disallow: /rasu/backup.html
+Disallow: /rasu/backup-restore.html
+Disallow: /rasu/backup-scheduler.html
+Disallow: /rasu/error_logs.html
+Disallow: /rasu/logs.html
+Disallow: /rasu/logs-viewer.html
+Disallow: /rasu/dashboard.html
+Disallow: /rasu/settings.html
+Disallow: /rasu/test.html
+Disallow: /rasu/test-supabase.html
+Disallow: /rasu/a-b-testing.html
+Disallow: /rasu/analytics.html
+Disallow: /rasu/analytics-events.html
+Disallow: /rasu/analytics-report.html
+Disallow: /rasu/revenue-dashboard.html
+Disallow: /rasu/revenue-forecast.html
+Disallow: /rasu/user-management.html
+Disallow: /rasu/user-import.html
+Disallow: /rasu/role-permissions.html
+Disallow: /rasu/multi-factor-auth.html
+Disallow: /rasu/security-audit.html
+Disallow: /rasu/webhook-test.html
+Disallow: /rasu/webhook-debugger.html
+Disallow: /rasu/content-moderation.html
+Disallow: /rasu/cron-jobs.html
+Disallow: /rasu/environment.html
+Disallow: /rasu/maintenance.html
+Disallow: /rasu/maintenance-mode.html
+Disallow: /rasu/server-status.html
+Disallow: /rasu/system-update.html
+
 Disallow: /rasu/admin/
 Disallow: /rasu/.git/
 Disallow: /rasu/.github/
 Disallow: /rasu/node_modules/
-Disallow: /rasu/test.html
-Disallow: /rasu/error_logs.html
 
-# ============================================
-# GOOGLEBOT - OPTIMIZED
-# ============================================
 User-agent: Googlebot
 Allow: /rasu/
+Allow: /rasu/news/
+Allow: /rasu/sitemap.xml
 
-# ============================================
-# BINGBOT - OPTIMIZED
-# ============================================
-User-agent: Bingbot
-Allow: /rasu/
-
-# ============================================
-# AI/LLM MODEL CRAWLERS - BLOCK
-# ============================================
-User-agent: GPTBot
-Disallow: /
-
-User-agent: ChatGPT-User
-Disallow: /
-
-User-agent: Google-Extended
-Disallow: /
-
-User-agent: Claude-Web
-Disallow: /
-
-User-agent: Claude-Web-Crawler
-Disallow: /
-
-User-agent: Meta-ExternalAgent
-Disallow: /
-
-User-agent: Meta-ExternalFetcher
-Disallow: /
-
-User-agent: CCBot
-Disallow: /
-
-User-agent: OAI-SearchBot
-Disallow: /
-
-User-agent: PerplexityBot
-Disallow: /
-
-User-agent: anthropic-ai
-Disallow: /
-
-# ============================================
-# AGGRESSIVE CRAWLERS - RATE LIMIT
-# ============================================
-User-agent: AhrefsBot
-Crawl-delay: 10
-
-User-agent: SemrushBot
-Crawl-delay: 10
-
-User-agent: MJ12bot
-Crawl-delay: 10
-
-User-agent: DotBot
-Crawl-delay: 5
-
-User-agent: YandexBot
-Crawl-delay: 3
-
-User-agent: YandexMobileBot
-Crawl-delay: 3
-
-# ============================================
-# NOTES
-# ============================================
-# - Sitemap: https://themoonr4.github.io/rasu/sitemap.xml
-# - Admin panel blocked from all crawlers
-# - AI crawlers blocked to protect original content
-# - Monitor with Google Search Console: https://search.google.com/search-console
-# - No crawl-delay for Google/Bing (they respect automatic throttling)
+Sitemap: https://themoonr4.github.io/rasu/sitemap.xml

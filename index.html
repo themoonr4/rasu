@@ -3,10 +3,24 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>THE MOON — World's Most Advanced AI-Powered News Platform</title>
+    <title>THE MOON — Global AI, Technology &amp; Breaking News</title>
 
     <!-- SEO -->
-    <meta name="description" content="India's #1 AI-powered news platform with real-time updates, study material, freelance jobs, and vacancies." />
+    <meta name="description" content="THE MOON delivers global AI, technology, business and breaking news coverage, plus technology insights and digital tools for readers worldwide." />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="keywords" content="AI news, artificial intelligence, technology news, global technology, business news, breaking news" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="THE MOON" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://themoonr4.github.io/rasu/" />
+    <meta property="og:title" content="THE MOON — Global AI, Technology &amp; Breaking News" />
+    <meta property="og:description" content="Global AI, technology, business and breaking news coverage for readers worldwide." />
+    <meta property="og:image" content="https://themoonr4.github.io/rasu/og-image.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="THE MOON — Global AI, Technology &amp; Breaking News" />
+    <meta name="twitter:description" content="Global AI, technology, business and breaking news coverage for readers worldwide." />
+    <meta name="twitter:image" content="https://themoonr4.github.io/rasu/og-image.jpg" />
+    <!-- MONETAG_VIGNETTE_HEAD -->
     <meta name="theme-color" content="#0a0e1a" />
     <link rel="canonical" href="https://themoonr4.github.io/rasu/" />
     <link rel="manifest" href="/rasu/manifest.json" />
@@ -860,7 +874,6 @@
         <a href="/rasu/study.html"><i class="fas fa-graduation-cap" style="margin-right:10px;"></i> Study Campus</a>
         <a href="/rasu/freelance.html"><i class="fas fa-briefcase" style="margin-right:10px;"></i> Freelance</a>
         <a href="/rasu/vacancy.html"><i class="fas fa-bullhorn" style="margin-right:10px;"></i> Vacancy</a>
-        <a href="/rasu/admin.html"><i class="fas fa-cog" style="margin-right:10px;"></i> Admin Panel</a>
     </div>
     <div class="overlay" id="overlay"></div>
 
@@ -870,7 +883,6 @@
         <a href="/rasu/study.html"><i class="fas fa-graduation-cap"></i><span>Study</span></a>
         <a href="/rasu/freelance.html"><i class="fas fa-briefcase"></i><span>Freelance</span></a>
         <a href="/rasu/vacancy.html"><i class="fas fa-bullhorn"></i><span>Vacancy</span></a>
-        <a href="/rasu/admin.html"><i class="fas fa-cog"></i><span>Admin</span></a>
     </div>
 
     <!-- ========== MAIN ========== -->
@@ -878,9 +890,9 @@
 
         <!-- Hero -->
         <section class="hero">
-            <h1>Welcome to <span class="gold">THE MOON</span> 🌙</h1>
-            <p>World's Most Advanced AI-Powered News Platform</p>
-            <div class="sub-text">🇮🇳 India's #1 | Real-Time | Unbiased | Multitasking</div>
+            <h1>THE MOON — Global AI &amp; Technology News</h1>
+            <p>Breaking news, artificial intelligence, business and worldwide technology coverage</p>
+            <div class="sub-text">Real-Time | Independent | Worldwide</div>
         </section>
 
         <!-- Ticker -->
@@ -912,7 +924,9 @@
             <!-- News Grid -->
             <div>
                 <div class="news-grid" id="newsGrid">
-                    <!-- Skeleton injected by JS -->
+                    <!-- STATIC_NEWS_START -->
+                    <!-- Populated by auto_seo.py with real article headlines -->
+                    <!-- STATIC_NEWS_END -->
                 </div>
             </div>
 
@@ -956,7 +970,6 @@
             <a href="/rasu/about.html">About</a>
             <a href="/rasu/privacy.html">Privacy</a>
             <a href="/rasu/contact.html">Contact</a>
-            <a href="/rasu/admin.html">Admin Panel</a>
         </div>
         <div class="footer-social">
             <a href="https://t.me/themoom247" target="_blank"><i class="fab fa-telegram"></i></a>
@@ -977,7 +990,6 @@
         // ============================================
         const SUPABASE_URL = 'https://zpubhlbdqwzyseditrls.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_4YiRI2c1Tij-2KvyNtJ9Sg_8-l0OFuP';
-        const GEMINI_API_KEY = 'AIzaSyCVxua06c7WNESeIq79f44sD-LSUznPVpA';
 
         const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
             fetch: (url, options) => {
@@ -1028,6 +1040,7 @@
         // ============================================
         async function generateAISummaryWithTimeout(text, timeout = 8000) {
             if (!text || text.length < 50) return text.substring(0, 100);
+            return text.substring(0, 100);
             try {
                 const controller = new AbortController();
                 const tid = setTimeout(() => controller.abort(), timeout);
@@ -1051,6 +1064,7 @@
 
         async function enhanceHeadlineWithTimeout(title, timeout = 6000) {
             if (!title) return title;
+            return title;
             try {
                 const controller = new AbortController();
                 const tid = setTimeout(() => controller.abort(), timeout);
@@ -1075,6 +1089,7 @@
 
         async function getAIPickWithTimeout(news, timeout = 8000) {
             if (!news || news.length === 0) return null;
+            return null;
             try {
                 const headlines = news.slice(0, 10).map((n, i) => (i + 1) + '. ' + n.title).join('\n');
                 const controller = new AbortController();
@@ -1127,8 +1142,11 @@
                 const imgUrl = article.image_url || `https://picsum.photos/400/200?random=${article.id}`;
                 const summary = article.ai_summary || article.summary || (article.content ? article.content.substring(0,
                     100) : '');
+                const articleUrl = article.slug
+                    ? `/rasu/news/${encodeURIComponent(article.slug)}.html`
+                    : `/rasu/article.html?id=${encodeURIComponent(article.id)}`;
                 return `
-                        <div class="news-card" onclick="window.location.href='/rasu/article.html?id=${article.id}'">
+                        <div class="news-card" onclick="window.location.href='${articleUrl}'">
                             <img class="news-image" src="${imgUrl}" alt="${escapeHtml(article.title)}" loading="lazy" onerror="this.src='https://picsum.photos/400/200?random=1'">
                             <div class="news-content">
                                 <span class="news-cat">${article.category || 'News'}</span>
@@ -1224,7 +1242,6 @@
         async function fetchNews() {
             const grid = document.getElementById('newsGrid');
             if (!grid) return;
-            showSkeletons();
 
             try {
                 // 🔥 SIRF PUBLISHED NEWS (status = 'published')
@@ -1362,5 +1379,6 @@
 
         console.log('[THE MOON] Dark Blue theme with your logo initialized.');
     </script>
+    <!-- MONETAG_INPAGE_BODY -->
 </body>
 </html>

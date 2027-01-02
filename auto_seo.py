@@ -1,336 +1,483 @@
 #!/usr/bin/env python3
 """
-THE MOON - Auto SEO System with Human Oversight
-Supabase + Python + Gemini AI
+Generate static article pages, homepage article cards, and sitemap.xml from Supabase.
+
+Requires:
+  SUPABASE_URL  - for example https://project.supabase.co
+  SUPABASE_KEY  - a Supabase publishable/anon key (read-only news access recommended)
 """
 
-import os
-import sys
+import html
 import json
 import logging
-import requests
-from datetime import datetime, timedelta
-from typing import List, Dict, Optional
-import xml.etree.ElementTree as ET
-from xml.dom import minidom
+import os
 import re
+import sys
+from datetime import date, datetime, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+from xml.sax.saxutils import escape as xml_escape
 
-# ===================== CONFIG =====================
-SUPABASE_URL = os.getenv('SUPABASE_URL', 'https://zpubhlbdqwzyseditrls.supabase.co')
-SUPABASE_KEY = os.getenv('SUPABASE_KEY', 'sb_publishable_4YiRI2c1Tij-2KvyNtJ9Sg_8-l0OFuP')
-GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', 'AIzaSyCVxua06c7WNESeIq79f44sD-LSUznPVpA')
+import requests
+
+
 BASE_URL = "https://themoonr4.github.io/rasu"
+NEWS_DIR = Path("news")
+PAGE_SIZE = 1000
+PUBLISH_VALUES = ("published", "approved")
 
-# Telegram
-TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')
-TELEGRAM_CHAT_ID = os.getenv('TELEGRAM_CHAT_ID')
+logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+log = logging.getLogger("auto-seo")
 
-# ===================== LOGGING =====================
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
 
-def send_telegram_alert(message):
-    if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
-        try:
-            requests.post(
-                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
-                json={'chat_id': TELEGRAM_CHAT_ID, 'text': message, 'parse_mode': 'HTML'}
-            )
-            logger.info("✅ Telegram alert sent")
-        except Exception as e:
-            logger.error(f"Telegram error: {e}")
-
-# ===================== SUPABASE CLIENT =====================
-def get_supabase_client():
-    headers = {'apikey': SUPABASE_KEY, 'Authorization': f'Bearer {SUPABASE_KEY}'}
-    return headers
-
-def supabase_request(method, endpoint, data=None):
-    headers = get_supabase_client()
-    headers['Content-Type'] = 'application/json'
-    url = f"{SUPABASE_URL}/rest/v1/{endpoint}"
-    try:
-        if method == 'GET':
-            response = requests.get(url, headers=headers, timeout=30)
-        elif method == 'POST':
-            response = requests.post(url, headers=headers, json=data, timeout=30)
-        elif method == 'PATCH':
-            response = requests.patch(url, headers=headers, json=data, timeout=30)
-        elif method == 'DELETE':
-            response = requests.delete(url, headers=headers, timeout=30)
-        else:
-            return None
-        response.raise_for_status()
-        return response.json()
-    except Exception as e:
-        logger.error(f"Supabase {method} error: {e}")
-        return None
-
-# ===================== FETCH PENDING ARTICLES =====================
-def fetch_pending_articles():
-    """Fetch articles with review_status = 'pending' (needs human review)"""
-    result = supabase_request('GET', 'news?select=*&review_status=eq.pending&order=created_at.desc')
-    return result or []
-
-def fetch_draft_articles():
-    """Fetch articles with review_status = 'draft' (needs AI suggestions)"""
-    result = supabase_request('GET', 'news?select=*&review_status=eq.draft&order=created_at.desc')
-    return result or []
-
-# ===================== AI HEADLINE GENERATOR =====================
-def generate_headline_suggestions(title, content, category):
-    """Generate 3-5 headline suggestions using Gemini AI"""
-    if not GEMINI_API_KEY:
-        return []
-    
-    prompt = f"""
-    For this news article, generate 5 engaging, clickable headline options.
-    
-    Category: {category or 'News'}
-    Original Title: {title[:100]}
-    Content Preview: {content[:500]}
-    
-    Requirements:
-    - Each headline: max 70 characters
-    - Include power words (Breaking, Exclusive, Revealed, Shocking, etc.)
-    - SEO-friendly (include keywords naturally)
-    - Clickable for social media
-    
-    Return format (one per line, numbered):
-    1. [Headline 1]
-    2. [Headline 2]
-    ...up to 5.
-    """
-    
-    try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}"
-        response = requests.post(
-            url,
-            json={'contents': [{'parts': [{'text': prompt}]}]},
-            timeout=15
-        )
-        if response.status_code != 200:
-            return []
-        data = response.json()
-        text = data['candidates'][0]['content']['parts'][0]['text']
-        headlines = re.findall(r'\d+\.\s*(.+?)(?:\n|$)', text)
-        return [h.strip()[:70] for h in headlines if h.strip()]
-    except Exception as e:
-        logger.warning(f"Headline generation error: {e}")
-        return []
-
-# ===================== GENERATE SEO SUGGESTIONS =====================
-def generate_seo_suggestions(article):
-    """Generate SEO suggestions for human review"""
-    title = article.get('title', '')
-    content = article.get('content', '')
-    category = article.get('category', 'News')
-    
-    suggestions = {
-        'headlines': generate_headline_suggestions(title, content, category),
-        'meta_title': f"{title[:50]} | {category} - THE MOON",
-        'meta_description': f"Latest {category} news: {title[:120]}. Stay updated with THE MOON, India's #1 AI-powered news platform."
+class ArticleHTMLSanitizer(HTMLParser):
+    ALLOWED_TAGS = {
+        "p", "br", "b", "strong", "i", "em", "u", "ul", "ol", "li",
+        "blockquote", "h2", "h3", "h4", "a", "img", "figure",
+        "figcaption", "div", "span",
     }
-    
-    if suggestions['headlines']:
-        # Save suggestions to database
-        for idx, headline in enumerate(suggestions['headlines']):
-            supabase_request('POST', 'seo_suggestions', {
-                'news_id': article.get('id'),
-                'suggestion_type': 'headline',
-                'suggestion_text': headline,
-                'score': 10 - idx * 2,
-                'is_selected': idx == 0
-            })
-    
-    return suggestions
+    ALLOWED_ATTRS = {
+        "a": {"href", "title", "rel"},
+        "img": {"src", "alt", "title", "width", "height", "loading"},
+    }
 
-# ===================== GENERATE SITEMAP =====================
-def generate_sitemap():
-    """Generate sitemap.xml from published articles"""
-    published = supabase_request('GET', 'news?select=id,title,image_url,views,published_at,category&review_status=eq.published&order=published_at.desc')
-    news_list = published or []
-    
-    root = ET.Element('urlset', xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
-    root.set('xmlns:news', 'http://www.google.com/schemas/sitemap-news/0.9')
-    root.set('xmlns:image', 'http://www.google.com/schemas/sitemap-image/1.1')
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
 
-    # Static pages
-    static_pages = [
-        {'loc': '/', 'priority': 1.0, 'changefreq': 'daily'},
-        {'loc': '/study.html', 'priority': 0.8, 'changefreq': 'weekly'},
-        {'loc': '/freelance.html', 'priority': 0.8, 'changefreq': 'weekly'},
-        {'loc': '/vacancy.html', 'priority': 0.8, 'changefreq': 'weekly'},
-        {'loc': '/about.html', 'priority': 0.6, 'changefreq': 'monthly'},
-        {'loc': '/contact.html', 'priority': 0.6, 'changefreq': 'monthly'},
-        {'loc': '/privacy.html', 'priority': 0.5, 'changefreq': 'monthly'},
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag not in self.ALLOWED_TAGS:
+            return
+        safe_attrs = []
+        for name, value in attrs:
+            name = name.lower()
+            if name not in self.ALLOWED_ATTRS.get(tag, set()) or value is None:
+                continue
+            if name == "href" and urlsplit(value).scheme not in ("", "http", "https"):
+                continue
+            if name == "src" and urlsplit(value).scheme not in ("", "http", "https"):
+                continue
+            if name == "rel":
+                value = "noopener noreferrer"
+            safe_attrs.append(f'{name}="{html.escape(value, quote=True)}"')
+        attr_text = (" " + " ".join(safe_attrs)) if safe_attrs else ""
+        if tag == "a" and " rel=" not in attr_text:
+            attr_text += ' rel="noopener noreferrer"'
+        self.parts.append(f"<{tag}{attr_text}>")
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in ("br", "img"):
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag in self.ALLOWED_TAGS and tag not in ("br", "img"):
+            self.parts.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        self.parts.append(html.escape(data))
+
+    def handle_entityref(self, name):
+        self.parts.append(f"&amp;{name};")
+
+    def handle_charref(self, name):
+        self.parts.append(f"&#{name};")
+
+
+def sanitize_html(value):
+    if not value:
+        return ""
+    parser = ArticleHTMLSanitizer()
+    parser.feed(str(value))
+    parser.close()
+    return "".join(parser.parts)
+
+
+def clean_text(value, limit=0):
+    if value is None:
+        return ""
+    text = re.sub(r"\s+", " ", str(value)).strip()
+    return text[:limit] if limit else text
+
+
+def strip_html(value):
+    if not value:
+        return ""
+    text = re.sub(r"<[^>]+>", " ", str(value))
+    return clean_text(html.unescape(text))
+
+
+def slugify(value, fallback):
+    value = html.unescape(str(value or "")).lower()
+    value = re.sub(r"[^\w\s-]", "", value, flags=re.UNICODE)
+    value = re.sub(r"[-\s]+", "-", value).strip("-")
+    return value[:100] or fallback
+
+
+def iso_date(value):
+    if not value:
+        return datetime.now(timezone.utc).isoformat()
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.isoformat()
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def sitemap_date(value):
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed.date().isoformat()
+    except (TypeError, ValueError):
+        return date.today().isoformat()
+
+
+def field(article, *names, default=""):
+    for name in names:
+        if article.get(name) not in (None, ""):
+            return article[name]
+    return default
+
+
+def supabase_fetch(supabase_url, supabase_key):
+    headers = {
+        "apikey": supabase_key,
+        "Authorization": f"Bearer {supabase_key}",
+        "Accept": "application/json",
+    }
+
+    for status_field in ("status", "review_status"):
+        articles = []
+        for published_value in PUBLISH_VALUES:
+            offset = 0
+            while True:
+                params = (
+                    f"select=*"
+                    f"&{status_field}=eq.{published_value}"
+                    f"&order=published_at.desc"
+                    f"&limit={PAGE_SIZE}&offset={offset}"
+                )
+                url = f"{supabase_url.rstrip('/')}/rest/v1/news?{params}"
+                response = requests.get(url, headers=headers, timeout=30)
+                if response.status_code == 400:
+                    break
+                response.raise_for_status()
+                rows = response.json()
+                if not isinstance(rows, list):
+                    raise RuntimeError("Supabase returned an unexpected response")
+                articles.extend(rows)
+                if len(rows) < PAGE_SIZE:
+                    break
+                offset += PAGE_SIZE
+            if articles:
+                break
+
+        if articles:
+            unique = {}
+            for article in articles:
+                if article.get("id") is not None:
+                    unique[str(article["id"])] = article
+            return list(unique.values())
+
+    raise RuntimeError(
+        "No published articles were returned. Verify that the news table has "
+        "a `status` or `review_status` column and that Supabase RLS permits reads."
+    )
+
+
+def article_values(article):
+    title = clean_text(field(article, "seo_title", "ai_title", "title"), 160)
+    if not title:
+        title = "THE MOON News"
+    body = field(article, "content", "body", "description", default="")
+    summary = clean_text(
+        field(article, "seo_description", "ai_summary", "summary", "excerpt", default=strip_html(body)),
+        320,
+    )
+    if not summary:
+        summary = strip_html(body)[:320]
+    image = clean_text(field(article, "image_url", "og_image", "image", default=""), 2000)
+    if image and not urlsplit(image).scheme:
+        image = BASE_URL + "/" + image.lstrip("/")
+    if not image:
+        image = BASE_URL + "/og-image.jpg"
+    date_published = field(article, "published_at", "created_at", "date", default="")
+    date_modified = field(article, "updated_at", "modified_at", "published_at", "created_at", default=date_published)
+    category = clean_text(field(article, "category", "category_name", default="News"), 100)
+    author = clean_text(field(article, "author", "author_name", "publisher", default="THE MOON"), 100)
+    article_id = str(field(article, "id", default="article"))
+    slug_source = field(article, "slug", "seo_slug", default=title)
+    slug = slugify(slug_source, f"article-{article_id}")
+    canonical = f"{BASE_URL}/news/{slug}.html"
+    return {
+        "id": article_id,
+        "title": title,
+        "description": summary,
+        "body": sanitize_html(body),
+        "image": image,
+        "published": iso_date(date_published),
+        "modified": iso_date(date_modified),
+        "category": category,
+        "author": author,
+        "slug": slug,
+        "canonical": canonical,
+    }
+
+
+ARTICLE_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title}</title>
+  <meta name="description" content="{description}">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="author" content="{author}">
+  <link rel="canonical" href="{canonical}">
+
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="THE MOON">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="{canonical}">
+  <meta property="og:title" content="{title}">
+  <meta property="og:description" content="{description}">
+  <meta property="og:image" content="{image}">
+  <meta property="article:published_time" content="{published}">
+  <meta property="article:modified_time" content="{modified}">
+  <meta property="article:section" content="{category}">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{title}">
+  <meta name="twitter:description" content="{description}">
+  <meta name="twitter:image" content="{image}">
+
+  <!-- MONETAG_VIGNETTE_HEAD -->
+
+  <script type="application/ld+json">
+{json_ld}
+  </script>
+
+  <style>
+    :root {{color-scheme:light dark;--ink:#172033;--muted:#667085;--accent:#d97706}}
+    * {{box-sizing:border-box}}
+    body {{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f7f8fa;color:var(--ink);line-height:1.75}}
+    header,main,footer {{max-width:820px;margin:auto;padding:16px}}
+    header {{padding-bottom:0}}
+    header a {{color:var(--ink);font-weight:800;text-decoration:none}}
+    .category {{color:#b45309;font-weight:800;text-transform:uppercase;font-size:.82rem}}
+    h1 {{font-size:clamp(2rem,6vw,3.2rem);line-height:1.12;margin:.35em 0}}
+    .meta {{color:var(--muted)}}
+    .hero {{width:100%;max-height:460px;object-fit:cover;border-radius:16px;margin:18px 0}}
+    article {{font-size:1.08rem}}
+    article img {{max-width:100%;height:auto;border-radius:12px}}
+    article a {{color:#2563eb}}
+    .smartlink {{display:block;margin:30px 0;padding:18px;border-radius:14px;text-align:center;
+      background:#0f172a;color:#fff;text-decoration:none;font-weight:800;border:2px solid #f59e0b}}
+    footer {{color:var(--muted);text-align:center}}
+  </style>
+</head>
+<body>
+  <header><a href="{base_url}/" aria-label="THE MOON homepage">THE MOON</a></header>
+  <main>
+    <span class="category">{category}</span>
+    <h1>{title}</h1>
+    <p class="meta">By {author} · <time datetime="{published_iso}">{published_human}</time></p>
+    {image_html}
+    <article>
+      {body}
+    </article>
+
+    <!-- MONETAG_SMARTLINK CTA -->
+    <a class="smartlink" href="MONETAG_SMARTLINK_URL" target="_blank" rel="sponsored noopener noreferrer">
+      Read Full Story / Try AI Tool
+    </a>
+
+    <!-- MONETAG_INPAGE_BODY -->
+  </main>
+  <footer>© {year} THE MOON</footer>
+</body>
+</html>
+"""
+
+
+def render_article(article):
+    values = article_values(article)
+    json_ld = {
+        "@context": "https://schema.org",
+        "@type": "NewsArticle",
+        "headline": values["title"][:110],
+        "description": values["description"],
+        "image": [values["image"]],
+        "datePublished": values["published"],
+        "dateModified": values["modified"],
+        "author": {"@type": "Person", "name": values["author"]},
+        "publisher": {
+            "@type": "Organization",
+            "name": "THE MOON",
+            "logo": {"@type": "ImageObject", "url": BASE_URL + "/icon-192.png"},
+        },
+        "mainEntityOfPage": {"@type": "WebPage", "@id": values["canonical"]},
+        "articleSection": values["category"],
+    }
+    human_date = date.today().strftime("%B %d, %Y")
+    try:
+        human_date = datetime.fromisoformat(values["published"].replace("Z", "+00:00")).strftime("%B %d, %Y")
+    except (TypeError, ValueError):
+        pass
+
+    replacements = {
+        **values,
+        "title": html.escape(values["title"], quote=True),
+        "description": html.escape(values["description"], quote=True),
+        "author": html.escape(values["author"], quote=True),
+        "category": html.escape(values["category"], quote=True),
+        "canonical": html.escape(values["canonical"], quote=True),
+        "image": html.escape(values["image"], quote=True),
+        "published": html.escape(values["published"], quote=True),
+        "modified": html.escape(values["modified"], quote=True),
+        "published_iso": html.escape(values["published"], quote=True),
+        "published_human": human_date,
+        "base_url": BASE_URL,
+        "year": str(datetime.now().year),
+        "image_html": (
+            f'<img class="hero" src="{html.escape(values["image"], quote=True)}" '
+            f'alt="{html.escape(values["title"], quote=True)}" width="1200" height="675">'
+        ),
+        "json_ld": json.dumps(json_ld, ensure_ascii=False, indent=2),
+    }
+    return ARTICLE_TEMPLATE.format(**replacements)
+
+
+def static_pages():
+    return [
+        ("/", "daily", "1.0"),
+        ("/study.html", "weekly", "0.8"),
+        ("/freelance.html", "weekly", "0.8"),
+        ("/vacancy.html", "weekly", "0.8"),
+        ("/about.html", "monthly", "0.6"),
+        ("/contact.html", "monthly", "0.6"),
+        ("/privacy.html", "monthly", "0.5"),
     ]
 
-    for page in static_pages:
-        url_elem = ET.SubElement(root, 'url')
-        loc = ET.SubElement(url_elem, 'loc')
-        loc.text = BASE_URL + page['loc']
-        lastmod = ET.SubElement(url_elem, 'lastmod')
-        lastmod.text = datetime.now().strftime('%Y-%m-%d')
-        changefreq = ET.SubElement(url_elem, 'changefreq')
-        changefreq.text = page['changefreq']
-        priority = ET.SubElement(url_elem, 'priority')
-        priority.text = str(page['priority'])
 
-    # News articles
-    for idx, article in enumerate(news_list):
-        article_id = article.get('id')
-        title = article.get('title', '')
-        image = article.get('image_url')
-        views = article.get('views', 0)
-        pub_at = article.get('published_at')
+def generate_sitemap(news):
+    parts = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ]
+    today = date.today().isoformat()
+    for path, changefreq, priority in static_pages():
+        parts.extend([
+            "  <url>",
+            f"    <loc>{xml_escape(BASE_URL + path)}</loc>",
+            f"    <lastmod>{today}</lastmod>",
+            f"    <changefreq>{changefreq}</changefreq>",
+            f"    <priority>{priority}</priority>",
+            "  </url>",
+        ])
+    for article in news:
+        values = article_values(article)
+        parts.extend([
+            "  <url>",
+            f"    <loc>{xml_escape(values['canonical'])}</loc>",
+            f"    <lastmod>{xml_escape(sitemap_date(field(article, 'updated_at', 'published_at', 'created_at')))}</lastmod>",
+            "    <changefreq>daily</changefreq>",
+            "    <priority>0.8</priority>",
+            "  </url>",
+        ])
+    parts.append("</urlset>")
+    Path("sitemap.xml").write_text("\n".join(parts) + "\n", encoding="utf-8")
 
-        try:
-            if pub_at and 'T' in pub_at:
-                lastmod_str = datetime.fromisoformat(pub_at.replace('Z', '+00:00')).strftime('%Y-%m-%d')
-            else:
-                lastmod_str = datetime.now().strftime('%Y-%m-%d')
-        except:
-            lastmod_str = datetime.now().strftime('%Y-%m-%d')
 
-        priority_val = 0.9 if idx < 5 else (0.85 if idx < 20 else 0.7)
-        if views and views > 1000:
-            priority_val = min(1.0, priority_val + 0.05)
+def update_homepage(news):
+    cards = []
+    for article in news[:30]:
+        values = article_values(article)
+        image = html.escape(values["image"], quote=True)
+        title = html.escape(values["title"], quote=True)
+        description = html.escape(values["description"], quote=True)
+        cards.append(
+            f'''          <article class="news-card">
+            <a href="/rasu/news/{html.escape(values["slug"], quote=True)}.html">
+              <img src="{image}" alt="{title}" width="400" height="225" loading="lazy">
+              <span class="news-cat">{html.escape(values["category"], quote=True)}</span>
+              <h2 class="news-title">{title}</h2>
+              <p class="news-excerpt">{description}</p>
+            </a>
+          </article>'''
+        )
+    block = "<!-- STATIC_NEWS_START -->\n" + "\n".join(cards) + "\n        <!-- STATIC_NEWS_END -->"
+    if not cards:
+        block = "<!-- STATIC_NEWS_START -->\n          <p>No published news yet.</p>\n        <!-- STATIC_NEWS_END -->"
 
-        url_elem = ET.SubElement(root, 'url')
-        loc = ET.SubElement(url_elem, 'loc')
-        loc.text = f"{BASE_URL}/article.html?id={article_id}"
-        lastmod = ET.SubElement(url_elem, 'lastmod')
-        lastmod.text = lastmod_str
-        changefreq = ET.SubElement(url_elem, 'changefreq')
-        changefreq.text = 'daily'
-        priority = ET.SubElement(url_elem, 'priority')
-        priority.text = f"{priority_val:.3f}"
+    index_path = Path("index.html")
+    source = index_path.read_text(encoding="utf-8")
+    source = re.sub(
+        r"<!-- STATIC_NEWS_START -->.*?<!-- STATIC_NEWS_END -->",
+        block,
+        source,
+        flags=re.DOTALL,
+    )
+    index_path.write_text(source, encoding="utf-8")
 
-        # Google News
-        news_elem = ET.SubElement(url_elem, 'news:news')
-        pub_elem = ET.SubElement(news_elem, 'news:publication')
-        pub_name = ET.SubElement(pub_elem, 'news:name')
-        pub_name.text = 'THE MOON'
-        pub_lang = ET.SubElement(pub_elem, 'news:language')
-        pub_lang.text = 'en'
-        news_date = ET.SubElement(news_elem, 'news:publication_date')
-        news_date.text = pub_at if pub_at else datetime.now().isoformat()
-        news_title = ET.SubElement(news_elem, 'news:title')
-        news_title.text = title[:100]
+    manifest = [
+        {
+            "title": article_values(article)["title"],
+            "description": article_values(article)["description"],
+            "url": article_values(article)["canonical"],
+            "slug": article_values(article)["slug"],
+            "image": article_values(article)["image"],
+            "published_at": article_values(article)["published"],
+            "category": article_values(article)["category"],
+        }
+        for article in news
+    ]
+    Path("news-index.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
-        if image:
-            img_elem = ET.SubElement(url_elem, 'image:image')
-            img_loc = ET.SubElement(img_elem, 'image:loc')
-            img_loc.text = image
 
-    xml_str = ET.tostring(root, encoding='unicode')
-    pretty = minidom.parseString(xml_str).toprettyxml(indent='  ')
-    clean = '\n'.join(line for line in pretty.splitlines() if line.strip())
-
-    with open('sitemap.xml', 'w', encoding='utf-8') as f:
-        f.write(clean)
-
-    logger.info(f"✅ Sitemap generated with {len(news_list)} articles")
-    return len(news_list)
-
-# ===================== UPDATE ROBOTS.TXT =====================
-def update_robots_txt():
-    content = """# ============================================
-# THE MOON - Robots.txt (Auto-Generated)
-# ============================================
-User-agent: *
-Allow: /
-Allow: /article.html
-Allow: /study.html
-Allow: /freelance.html
-Allow: /vacancy.html
-Allow: /about.html
-Allow: /contact.html
-Allow: /privacy.html
-Disallow: /admin.html
-Sitemap: https://themoonr4.github.io/rasu/sitemap.xml
-
-User-agent: Googlebot
-Allow: /
-Crawl-delay: 1
-
-User-agent: Bingbot
-Allow: /
-Crawl-delay: 1
-
-User-agent: GPTBot
-Disallow: /
-
-User-agent: ChatGPT-User
-Disallow: /
-
-User-agent: Google-Extended
-Disallow: /
-"""
-    with open('robots.txt', 'w', encoding='utf-8') as f:
-        f.write(content)
-    logger.info("✅ robots.txt updated")
-
-# ===================== PING SEARCH ENGINES =====================
-def ping_search_engines():
-    sitemap_url = f"{BASE_URL}/sitemap.xml"
-    try:
-        requests.get(f"https://www.google.com/ping?sitemap={sitemap_url}", timeout=10)
-        logger.info("✅ Google pinged")
-    except:
-        pass
-    try:
-        requests.get(f"https://www.bing.com/ping?sitemap={sitemap_url}", timeout=10)
-        logger.info("✅ Bing pinged")
-    except:
-        pass
-
-# ===================== MAIN =====================
 def main():
-    try:
-        logger.info("🚀 Starting Auto-SEO System...")
-        
-        # 1. Process draft articles (generate AI suggestions)
-        drafts = fetch_draft_articles()
-        for article in drafts:
-            logger.info(f"📝 Generating SEO suggestions for: {article.get('title')[:50]}")
-            suggestions = generate_seo_suggestions(article)
-            # Update status to pending for human review
-            supabase_request('PATCH', f'news?id=eq.{article.get("id")}', {
-                'review_status': 'pending',
-                'seo_title': suggestions.get('meta_title', ''),
-                'seo_description': suggestions.get('meta_description', '')
-            })
-            if suggestions.get('headlines'):
-                logger.info(f"✅ Generated {len(suggestions['headlines'])} headline options")
-        
-        # 2. Generate sitemap
-        generate_sitemap()
-        
-        # 3. Update robots.txt
-        update_robots_txt()
-        
-        # 4. Ping search engines
-        ping_search_engines()
-        
-        # 5. Count pending articles
-        pending_count = len(fetch_pending_articles())
-        if pending_count > 0:
-            send_telegram_alert(
-                f"📋 <b>Auto-SEO Update</b>\n"
-                f"📰 {pending_count} articles pending human review\n"
-                f"🗺️ Sitemap updated: {BASE_URL}/sitemap.xml"
-            )
-        else:
-            send_telegram_alert("✅ Auto-SEO ran successfully. No pending articles.")
-        
-        logger.info("🎉 Auto-SEO Complete!")
-        
-    except Exception as e:
-        logger.error(f"❌ Fatal error: {e}")
-        send_telegram_alert(f"❌ Auto-SEO failed: {e}")
-        sys.exit(1)
+    supabase_url = os.getenv("SUPABASE_URL")
+    supabase_key = os.getenv("SUPABASE_KEY")
+    if not supabase_url or not supabase_key:
+        raise SystemExit("SUPABASE_URL and SUPABASE_KEY environment variables are required")
+
+    log.info("Fetching published news from Supabase")
+    news = supabase_fetch(supabase_url, supabase_key)
+    news.sort(
+        key=lambda item: iso_date(field(item, "published_at", "created_at")),
+        reverse=True,
+    )
+
+    NEWS_DIR.mkdir(parents=True, exist_ok=True)
+    active_slugs = set()
+    for article in news:
+        values = article_values(article)
+        active_slugs.add(values["slug"])
+        output = NEWS_DIR / f"{values['slug']}.html"
+        output.write_text(render_article(article), encoding="utf-8")
+        log.info("Generated %s", output)
+
+    for stale_file in NEWS_DIR.glob("*.html"):
+        if stale_file.stem not in active_slugs:
+            stale_file.unlink()
+            log.info("Removed stale %s", stale_file)
+
+    generate_sitemap(news)
+    update_homepage(news)
+    log.info("Generated %d article pages and sitemap.xml", len(news))
+
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        log.error("Auto SEO failed: %s", exc)
+        sys.exit(1)
