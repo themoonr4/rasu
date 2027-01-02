@@ -196,7 +196,7 @@ def article_values(article):
         title = "THE MOON News"
     body = field(article, "content", "body", "description", default="")
     summary = clean_text(
-        field(article, "seo_description", "ai_summary", "summary", "excerpt", default=strip_html(body)),
+        strip_html(field(article, "seo_description", "ai_summary", "summary", "excerpt", default=strip_html(body))),
         320,
     )
     if not summary:
