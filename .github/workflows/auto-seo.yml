@@ -33,10 +33,16 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install requests
 
+      - name: Test SEO generator
+        run: python -m unittest discover -s tests
+
       - name: Generate static articles and sitemap
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          MONETAG_VIGNETTE_ID: ${{ secrets.MONETAG_VIGNETTE_ID }}
+          MONETAG_INPAGE_ID: ${{ secrets.MONETAG_INPAGE_ID }}
+          MONETAG_SMARTLINK_URL: ${{ secrets.MONETAG_SMARTLINK_URL }}
         run: python auto_seo.py
 
       - name: Commit and push generated pages

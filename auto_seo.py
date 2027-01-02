@@ -16,6 +16,7 @@ import sys
 from datetime import date, datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
+from unicodedata import normalize
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
@@ -111,10 +112,36 @@ def strip_html(value):
 
 
 def slugify(value, fallback):
-    value = html.unescape(str(value or "")).lower()
-    value = re.sub(r"[^\w\s-]", "", value, flags=re.UNICODE)
+    value = normalize("NFKD", html.unescape(str(value or "")).lower())
+    value = value.encode("ascii", "ignore").decode("ascii")
+    value = re.sub(r"[^a-z0-9\s-]", "", value)
     value = re.sub(r"[-\s]+", "-", value).strip("-")
     return value[:100] or fallback
+
+
+def monetag_slot(name):
+    zone_id = clean_text(os.getenv(name, ""), 100)
+    if zone_id and not re.fullmatch(r"[A-Za-z0-9_-]+", zone_id):
+        raise ValueError(f"{name} must contain only letters, numbers, underscores, or hyphens")
+    configured_value = zone_id or name
+    slot_name = {
+        "MONETAG_VIGNETTE_ID": "MONETAG_VIGNETTE_HEAD",
+        "MONETAG_INPAGE_ID": "MONETAG_INPAGE_BODY",
+    }[name]
+    return (
+        f"<!-- {slot_name}: {name}={html.escape(configured_value, quote=True)}. "
+        "Paste the Monetag-provided script for this slot here. -->"
+    )
+
+
+def smartlink_url():
+    url = clean_text(os.getenv("MONETAG_SMARTLINK_URL", ""), 2048)
+    if not url:
+        return "MONETAG_SMARTLINK_URL"
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("MONETAG_SMARTLINK_URL must be an absolute HTTP or HTTPS URL")
+    return url
 
 
 def iso_date(value):
@@ -142,6 +169,38 @@ def field(article, *names, default=""):
         if article.get(name) not in (None, ""):
             return article[name]
     return default
+
+
+JUNK_WORDS = ("test", "tests", "check", "checks")
+JUNK_PHRASES = ("welcome in my website",)
+
+
+def deduplicate_articles(articles):
+    seen_slugs = set()
+    seen_titles = set()
+    filtered = []
+    for article in articles:
+        title = clean_text(field(article, "seo_title", "ai_title", "title"), 160)
+        raw_slug = clean_text(field(article, "slug", "seo_slug", default=title), 200)
+        title_key = html.unescape(title).casefold()
+        slug_key = raw_slug.casefold()
+        normalized_values = re.sub(r"[^a-z0-9]+", " ", f"{title_key} {slug_key}")
+        if (
+            re.search(r"\b(?:test|tests|check|checks)\b", normalized_values)
+            or any(phrase in normalized_values for phrase in JUNK_PHRASES)
+        ):
+            continue
+        body = field(article, "content", "body", "description", default="")
+        if not strip_html(body):
+            continue
+
+        values = article_values(article)
+        if values["slug"] in seen_slugs or title_key in seen_titles:
+            continue
+        seen_slugs.add(values["slug"])
+        seen_titles.add(title_key)
+        filtered.append(article)
+    return filtered
 
 
 def supabase_fetch(supabase_url, supabase_key):
@@ -182,7 +241,7 @@ def supabase_fetch(supabase_url, supabase_key):
             for article in articles:
                 if article.get("id") is not None:
                     unique[str(article["id"])] = article
-            return list(unique.values())
+            return deduplicate_articles(unique.values())
 
     raise RuntimeError(
         "No published articles were returned. Verify that the news table has "
@@ -212,7 +271,14 @@ def article_values(article):
     author = clean_text(field(article, "author", "author_name", "publisher", default="THE MOON"), 100)
     article_id = str(field(article, "id", default="article"))
     slug_source = field(article, "slug", "seo_slug", default=title)
-    slug = slugify(slug_source, f"article-{article_id}")
+    fallback_id = re.sub(r"[^a-z0-9-]+", "-", article_id.casefold()).strip("-")
+    fallback_slug = f"ai-news-{fallback_id or 'article'}"
+    slug = slugify(slug_source, fallback_slug)
+    if re.search(r"[\u0900-\u097f]", title):
+        ascii_slug = re.sub(r"[^a-z0-9-]", "", slug)
+        vowel_ratio = sum(char in "aeiou" for char in ascii_slug) / max(len(ascii_slug), 1)
+        if not ascii_slug or vowel_ratio < 0.2:
+            slug = fallback_slug
     canonical = f"{BASE_URL}/news/{slug}.html"
     return {
         "id": article_id,
@@ -256,7 +322,7 @@ ARTICLE_TEMPLATE = """<!DOCTYPE html>
   <meta name="twitter:description" content="{description}">
   <meta name="twitter:image" content="{image}">
 
-  <!-- MONETAG_VIGNETTE_HEAD -->
+  {monetag_vignette_slot}
 
   <script type="application/ld+json">
 {json_ld}
@@ -278,6 +344,10 @@ ARTICLE_TEMPLATE = """<!DOCTYPE html>
     article a {{color:#2563eb}}
     .smartlink {{display:block;margin:30px 0;padding:18px;border-radius:14px;text-align:center;
       background:#0f172a;color:#fff;text-decoration:none;font-weight:800;border:2px solid #f59e0b}}
+    .related-news {{margin:36px 0;padding:20px;border-radius:14px;background:#eef2f7}}
+    .related-news h2 {{margin-top:0}}
+    .related-news ul {{margin:0;padding-left:22px}}
+    .related-news a {{color:#1d4ed8}}
     footer {{color:var(--muted);text-align:center}}
   </style>
 </head>
@@ -293,19 +363,24 @@ ARTICLE_TEMPLATE = """<!DOCTYPE html>
     </article>
 
     <!-- MONETAG_SMARTLINK CTA -->
-    <a class="smartlink" href="MONETAG_SMARTLINK_URL" target="_blank" rel="sponsored noopener noreferrer">
+    <a class="smartlink" href="{smartlink_url}" target="_blank" rel="sponsored noopener noreferrer">
       Read Full Story / Try AI Tool
     </a>
 
-    <!-- MONETAG_INPAGE_BODY -->
+    <section class="related-news" aria-labelledby="related-news-heading">
+      <h2 id="related-news-heading">Related News</h2>
+      {related_news}
+    </section>
+
   </main>
   <footer>© {year} THE MOON</footer>
+  {monetag_inpage_slot}
 </body>
 </html>
 """
 
 
-def render_article(article):
+def render_article(article, related_articles=()):
     values = article_values(article)
     json_ld = {
         "@context": "https://schema.org",
@@ -330,6 +405,18 @@ def render_article(article):
     except (TypeError, ValueError):
         pass
 
+    related_links = []
+    for related_article in related_articles:
+        related = article_values(related_article)
+        if related["canonical"] == values["canonical"]:
+            continue
+        related_links.append(
+            f'<li><a href="/rasu/news/{html.escape(related["slug"], quote=True)}.html">'
+            f'{html.escape(related["title"])}</a></li>'
+        )
+        if len(related_links) == 4:
+            break
+
     replacements = {
         **values,
         "title": html.escape(values["title"], quote=True),
@@ -344,11 +431,19 @@ def render_article(article):
         "published_human": human_date,
         "base_url": BASE_URL,
         "year": str(datetime.now().year),
+        "smartlink_url": html.escape(smartlink_url(), quote=True),
+        "monetag_vignette_slot": monetag_slot("MONETAG_VIGNETTE_ID"),
+        "monetag_inpage_slot": monetag_slot("MONETAG_INPAGE_ID"),
+        "related_news": (
+            "<ul>" + "".join(related_links) + "</ul>"
+            if related_links
+            else "<p>No related articles available yet.</p>"
+        ),
         "image_html": (
             f'<img class="hero" src="{html.escape(values["image"], quote=True)}" '
             f'alt="{html.escape(values["title"], quote=True)}" width="1200" height="675">'
         ),
-        "json_ld": json.dumps(json_ld, ensure_ascii=False, indent=2),
+        "json_ld": json.dumps(json_ld, ensure_ascii=False, indent=2).replace("</", r"<\/"),
     }
     return ARTICLE_TEMPLATE.format(**replacements)
 
@@ -366,6 +461,7 @@ def static_pages():
 
 
 def generate_sitemap(news):
+    news = deduplicate_articles(news)
     parts = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
@@ -395,6 +491,7 @@ def generate_sitemap(news):
 
 
 def update_homepage(news):
+    news = deduplicate_articles(news)
     cards = []
     for article in news[:30]:
         values = article_values(article)
@@ -423,6 +520,16 @@ def update_homepage(news):
         source,
         flags=re.DOTALL,
     )
+    for marker, variable in (
+        ("MONETAG_VIGNETTE_HEAD", "MONETAG_VIGNETTE_ID"),
+        ("MONETAG_INPAGE_BODY", "MONETAG_INPAGE_ID"),
+    ):
+        source = re.sub(
+            rf"<!-- {marker}(?::.*?)? -->",
+            lambda _: monetag_slot(variable),
+            source,
+            flags=re.DOTALL,
+        )
     index_path.write_text(source, encoding="utf-8")
 
     manifest = [
@@ -450,7 +557,7 @@ def main():
         raise SystemExit("SUPABASE_URL and SUPABASE_KEY environment variables are required")
 
     log.info("Fetching published news from Supabase")
-    news = supabase_fetch(supabase_url, supabase_key)
+    news = deduplicate_articles(supabase_fetch(supabase_url, supabase_key))
     news.sort(
         key=lambda item: iso_date(field(item, "published_at", "created_at")),
         reverse=True,
@@ -462,7 +569,11 @@ def main():
         values = article_values(article)
         active_slugs.add(values["slug"])
         output = NEWS_DIR / f"{values['slug']}.html"
-        output.write_text(render_article(article), encoding="utf-8")
+        related_articles = [
+            other for other in news
+            if article_values(other)["canonical"] != values["canonical"]
+        ]
+        output.write_text(render_article(article, related_articles), encoding="utf-8")
         log.info("Generated %s", output)
 
     for stale_file in NEWS_DIR.glob("*.html"):
